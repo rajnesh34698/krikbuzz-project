@@ -1,0 +1,10 @@
+node_modules
+.npm-cache
+.git
+.env
+.env.*
+data
+dist
+test-results
+artifacts
+playwright-report
