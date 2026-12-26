@@ -52,38 +52,98 @@ const intentRules = [
   ['summary', /summari[sz]e|summary|highlights|what.*happen/i],
 ];
 
+const minute = 60000;
+const limitValue = (value, fallback, minimum = 1) => {
+  const number = Number(value);
+  return value !== '' && Number.isInteger(number) && number >= minimum && number <= 10000 ? number : fallback;
+};
+function unavailable(code, retryAfterMs, message) {
+  return Object.assign(new Error(message), { code, retryAfterMs });
+}
+function retryDelay(value, now) {
+  const seconds = typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim()) ? Number(value) : NaN;
+  const until = Number.isFinite(seconds) ? now + seconds * 1000 : Date.parse(value);
+  return Number.isSafeInteger(Math.ceil(until)) && until >= now ? Math.max(1000, until - now) : minute;
+}
+
 export class AIService {
   constructor(config = {}) {
     this.key = config.key || '';
     this.baseUrl = (config.baseUrl || 'https://api.groq.com/openai/v1').replace(/\/$/, '');
-    this.model = config.model || 'llama-3.3-70b-versatile';
+    this.model = config.model || 'openai/gpt-oss-120b';
     this.timeout = config.timeout || 6000;
     this.fetch = config.fetchImpl || fetch;
+    this.now = config.now || Date.now;
+    this.requestsPerMinute = limitValue(config.requestsPerMinute, 8);
+    this.backgroundRequestsPerMinute = Math.min(this.requestsPerMinute, limitValue(config.backgroundRequestsPerMinute, 4, 0));
+    this.requests = []; this.cooldownUntil = 0;
     this.queue = []; this.active = 0; this.closed = false;
     this.controller = new AbortController();
   }
   get mode() { return this.key ? 'llm' : 'local'; }
-  async json(system, data) {
+  availableIn(background = false) {
+    const now = this.now();
+    this.requests = this.requests.filter(request => request.at > now - minute);
+    const backgroundRequests = this.requests.filter(request => request.background);
+    const totalWait = this.requests.length >= this.requestsPerMinute ? this.requests[0].at + minute - now : 0;
+    const backgroundWait = background && backgroundRequests.length >= this.backgroundRequestsPerMinute
+      ? (backgroundRequests[0]?.at ?? now) + minute - now : 0;
+    return Math.max(0, this.cooldownUntil - now, totalWait, backgroundWait);
+  }
+  get rateLimit() {
+    this.availableIn();
+    return { requestsPerMinute: this.requestsPerMinute, backgroundRequestsPerMinute: this.backgroundRequestsPerMinute,
+      remainingRequests: Math.max(0, this.requestsPerMinute - this.requests.length),
+      cooldownSeconds: Math.max(0, Math.ceil((this.cooldownUntil - this.now()) / 1000)) };
+  }
+  async json(system, data, { background = false } = {}) {
     if (!this.key) throw new Error('LLM is not configured');
-    const response = await this.fetch(`${this.baseUrl}/chat/completions`, {
-      method: 'POST', signal: AbortSignal.any([AbortSignal.timeout(this.timeout), this.controller.signal]),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.key}` },
-      body: JSON.stringify({ model: this.model, temperature: 0, max_tokens: 160, response_format: { type: 'json_object' },
-        messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(data) }] }),
-    });
+    if (this.closed) throw new Error('AI service is closed');
+    const wait = this.availableIn(background);
+    if (wait) throw unavailable('AI_THROTTLED', wait, 'AI requests are temporarily paused');
+    // Reserve before the first await, so concurrent requests cannot bypass the budget.
+    this.requests.push({ at: this.now(), background });
+    const groqReasoning = /^https:\/\/api\.groq\.com(?:\/|$)/.test(this.baseUrl)
+      && ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'].includes(this.model);
+    // GPT-OSS counts reasoning toward the completion budget, even for tiny JSON results.
+    const generation = groqReasoning
+      ? { max_completion_tokens: 1024, reasoning_effort: 'low', include_reasoning: false }
+      : { max_tokens: 160 };
+    let response;
+    try {
+      response = await this.fetch(`${this.baseUrl}/chat/completions`, {
+        method: 'POST', signal: AbortSignal.any([AbortSignal.timeout(this.timeout), this.controller.signal]),
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.key}` },
+        body: JSON.stringify({ model: this.model, temperature: 0, ...generation, response_format: { type: 'json_object' },
+          messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(data) }] }),
+      });
+    } catch {
+      throw new Error('LLM provider request failed');
+    }
+    if (response.status === 429) {
+      this.cooldownUntil = Math.max(this.cooldownUntil, this.now() + retryDelay(response.headers?.get?.('retry-after'), this.now()));
+      throw unavailable('AI_RATE_LIMITED', this.availableIn(), 'LLM provider rate limited; pausing AI requests before retrying');
+    }
     if (!response.ok) throw new Error(`LLM provider returned ${response.status}`);
-    const result = await response.json();
-    return JSON.parse(result.choices?.[0]?.message?.content || '{}');
+    try {
+      const result = await response.json();
+      const content = JSON.parse(result.choices?.[0]?.message?.content);
+      if (!content || typeof content !== 'object' || Array.isArray(content)) throw new Error();
+      return content;
+    } catch {
+      // Never include untrusted provider text (which could echo credentials) in logs.
+      throw new Error('Invalid LLM response');
+    }
   }
   enqueue(task) {
-    if (this.closed || this.queue.length >= 100) return;
+    if (this.closed || this.queue.length >= 100 || (this.key && this.availableIn(true))) return;
     this.queue.push(task); this.drain();
   }
   drain() {
     while (!this.closed && this.active < 2 && this.queue.length) {
       const task = this.queue.shift(); this.active++;
       Promise.resolve().then(task).catch(error => {
-        if (!this.closed) console.warn(`Background AI: ${error.message}`);
+        if (!this.closed && error.code !== 'AI_THROTTLED') console.warn(`Background AI: ${error.message}`);
       }).finally(() => { this.active--; this.drain(); });
     }
   }
@@ -91,7 +151,7 @@ export class AIService {
   async commentary(ball) {
     const options = commentaryOptions(ball);
     if (!this.key) return { text: options[0], source: 'local' };
-    const response = await this.json('You are a cricket commentator. Select the best grounded one-line commentary from options using ONLY the supplied delivery data. Return JSON {"index": integer}. Do not invent events, shots, crowd reactions, names, or numbers.', { ball, options });
+    const response = await this.json('You are a cricket commentator. Select the best grounded one-line commentary from options using ONLY the supplied delivery data. Return JSON {"index": integer}. Do not invent events, shots, crowd reactions, names, or numbers.', { ball, options }, { background: true });
     if (!Number.isInteger(response.index) || !options[response.index]) throw new Error('Invalid commentary selection');
     return { text: options[response.index], source: 'llm' };
   }

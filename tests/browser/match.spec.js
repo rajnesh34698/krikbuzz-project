@@ -92,9 +92,29 @@ test('voice fallback and opt-in foreground wicket alert controls', async ({ page
   });
   await page.getByRole('button', { name: 'Use voice input' }).click();
   await expect(page.getByLabel('Ask a question about this match')).toHaveValue('What is the run rate?');
+  await expect(page.getByRole('button', { name: 'Use voice input' })).toBeVisible();
   await page.evaluate(() => {
     if ('Notification' in window) Object.defineProperty(Notification, 'requestPermission', { value: async () => 'granted', configurable: true });
   });
   await page.getByRole('button', { name: 'Enable wicket notifications' }).click();
   await expect(page.locator('.toast')).toContainText(/alerts are on|unavailable/);
+});
+
+test('microphone and notification permission failures remain recoverable', async ({ page }) => {
+  const errors = []; page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await page.evaluate(() => {
+    window.SpeechRecognition = class { start() { throw new Error('Permission denied'); } abort() {} };
+    if ('Notification' in window) Object.defineProperty(Notification, 'requestPermission', {
+      value: async () => { throw new Error('Permission denied'); }, configurable: true,
+    });
+  });
+  await page.getByRole('button', { name: 'Use voice input' }).click();
+  await expect(page.locator('.ask-panel .error')).toContainText('Microphone unavailable');
+  await page.getByLabel('Ask a question about this match').fill('What is the score?');
+  await expect(page.getByRole('button', { name: 'Use voice input' })).toBeVisible();
+  await page.getByRole('button', { name: 'Enable wicket notifications' }).click();
+  await expect(page.locator('.toast')).toContainText(/unavailable/i);
+  await expect(page.getByRole('button', { name: 'Enable wicket notifications' })).toHaveAttribute('aria-pressed', 'false');
+  expect(errors).toEqual([]);
 });

@@ -18,8 +18,9 @@ export async function verifyPassword(password, stored) {
   return key.length === expectedBuffer.length && timingSafeEqual(key, expectedBuffer);
 }
 
-export async function createUser(db, { email, password, name }, role = 'fan') {
+export async function createUser(db, { email, password, name }, role = 'fan', beforePersist = () => {}) {
   const passwordHash = await hashPassword(password);
+  beforePersist();
   const user = { id: randomUUID(), email: email.trim().toLowerCase(), name: name.trim(), role };
   db.prepare('INSERT INTO users(id,email,name,password_hash,role,created_at) VALUES(?,?,?,?,?,?)')
     .run(user.id, user.email, user.name, passwordHash, role, Date.now());

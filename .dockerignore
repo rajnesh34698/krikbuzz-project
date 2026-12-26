@@ -8,3 +8,5 @@ dist
 test-results
 artifacts
 playwright-report
+backups
+releases

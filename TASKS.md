@@ -1,6 +1,6 @@
 # Krikbuzz Live — build checklist
 
-Last updated: 2026-12-21 (Asia/Kolkata)
+Last updated: 2026-12-26 (Asia/Kolkata)
 
 ## How to resume
 
@@ -19,24 +19,31 @@ Read this file and README.md first. Continue from the first unchecked required t
 - [x] M5: Persisted realtime chat, 5 messages/10 seconds limit, input validation, abuse blocking with HTTP 422.
 - [x] M6: Nonblocking per-ball commentary queue, configurable LLM integration, grounded fallback and provider failure handling.
 - [x] M6: Stored-data Q&A with guarded answers and explicit refusal for unsupported questions.
+- [x] Limit shared AI requests, reserve interactive capacity, and honor provider 429 cooldown without blocking deliveries (controlled-clock and local-provider tests).
 - [x] M7: Responsive live scoreboard, delivery feed, prediction card, leaderboard, chat, Ask the match, and auth UI.
 - [x] M7: Loading/empty/error states, keyboard support, labels, live announcements, offline and reconnect status.
 - [x] Contract, scoring, prediction boundary, moderation, auth/roles and replay tests.
 - [x] 50-client fan-out verification with measured delivery latency.
 - [x] Production build and end-to-end smoke checks.
 - [x] README: setup, API contract, credentials setup, architecture, replay, AI guardrails, scale limitations, deployment, walkthrough.
+- [x] Harden slow moderation, shutdown and malformed WebSocket handling; verify regression tests.
+- [x] Add and verify consistent SQLite backup and standalone reconnect commands.
+- [x] Prepare Windows launcher, release packaging, CI workflow and persistent-host deployment template (cloud execution remains unverified).
 
 ## Optional enhancements
 
 - [ ] G1: Redis pub/sub across two instances (only mark complete with a verified shared-storage topology).
-- [ ] G2: Persisted innings summary with 3 grounded highlights.
+- [x] G2: Persisted innings summary with 3 grounded highlights (local and Groq-ranked stored highlights verified on 2026-12-25).
 - [x] Bonus: Offline scorecard via PWA/service worker.
 - [ ] Bonus: Browser voice input for Ask the match (where supported).
 - [ ] Bonus: Opt-in wicket notifications while the app is open.
 
 ## External validation / delivery
 
-- [ ] Configure a real LLM key and verify commentary, moderation, and Q&A against the provider.
+- [x] Add an isolated `npm run test:provider` workflow and verify it against a local HTTP provider fixture, including rejection of fallback and invalid outputs. This is preparation, not real-provider validation.
+- [x] Configure a real LLM key and verify commentary, moderation, and Q&A against the provider (Groq, `openai/gpt-oss-120b`, six checks passed on 2026-12-25).
+- [x] Deliver a credential-free source/build ZIP and smoke-test its extracted server and production assets.
+- [ ] Verify sustained real-provider use after the account quota recovers (provider cooldown observed during final checks).
 - [ ] Deploy to a WebSocket-capable public host with persistent storage.
 - [ ] Repeat fan-out and reconnect verification against the public URL.
 
@@ -50,19 +57,38 @@ Read this file and README.md first. Continue from the first unchecked required t
 
 ## Handoff
 
-Status: Local full-stack implementation is working and verified. Source repository: https://github.com/rajnesh34698/krikbuzz-project. Real-provider AI and public hosting are still pending.
+Status: Required local features are implemented and verified. The production build is available in `dist/`. Public deployment is still pending. Source repository: https://github.com/rajnesh34698/krikbuzz-project.
 
-Next required step: configure a real LLM key in the user's local `.env`, exercise actual commentary/moderation/Q&A calls, then deploy one persistent Node instance and run the load test against its public URL. Optional next work: Redis/shared storage, real browser voice/notification device checks, and AI-provider innings summary validation.
+Deployment preparation (2026-12-26): the user confirmed their Render account is ready. The Render connector was found but was not yet connected; a connection prompt was supplied. The app now uses Render's assigned `RENDER_EXTERNAL_URL` when `ALLOWED_ORIGINS` is absent, avoiding a guessed hostname during first deployment. An explicit origin list still takes priority. HTTP and WebSocket integration tests verify both cases and rejection of unrelated origins. `npm test` passed 48/48, exit 0. No client code changed in this follow-up. The GitHub remote was checked at `dae6d45` before publication, matching the local base; the 48 source candidates passed checks for private runtime paths and configured secret values. The local `.env` and accounts were preserved. The December 25 ZIP remains the earlier release snapshot; GitHub carries the deployment update once this revision is published.
+
+Latest user request: finish the project and deliver it. Added `Start-Krikbuzz.cmd`, `START-HERE.md`, an online SQLite backup command, public-compatible reconnect verification, a GitHub Actions workflow, a Render deployment template, and a script that packages source/build files without credentials or runtime data. Delivered archive: `releases/Krikbuzz-Live-20261225-155728.zip`.
+
+Verified changes on 2026-12-25:
+
+- Fixed chat admission for moderation that takes longer than ten seconds: in-flight requests retain unique reservations, denied messages free only their own slot, and successful messages use their completion timestamp.
+- Made application shutdown idempotent and prevented pending authentication/moderation from using closed storage. Startup now handles occupied ports. Malformed WebSocket URLs return 400 instead of throwing out of the upgrade handler.
+- Fixed voice input remaining in a listening state when recognition ends immediately; microphone startup and notification permission failures now display recoverable messages.
+- Added SQLite online backup with exclusive destinations and integrity/foreign-key verification. Tests prove committed WAL data is included, source writes continue, existing backups are unchanged and invalid sources do not leave a misleading backup.
+- Added reconnect verification against either an isolated local server or a public URL. The load script also rejects out-of-order arrivals and uses local AI in isolated mode.
 
 Verification:
 
-- `npm test`: 18/18 passed. Contract fan-out: 50 clients x 10 balls = 500/500 delivered, 0 duplicates, worst local latency 22ms.
-- `npm run test:load`: passed at the default 2.5-second delivery cadence. 50 clients, 500/500 deliveries, 0 duplicates; median 17ms, p95 51ms, max 56ms on this machine.
-- `npm run build`: passed with Vite 6.4.6.
-- `npm run test:e2e`: 8/8 passed in installed Chrome, using desktop and iPhone-sized viewports. Verified signup, predictions, two-tab chat, abuse rejection, grounded Q&A/refusal, scorecard/filter controls, keyboard dismissal, no horizontal overflow, offline reload and reconnect with contiguous sequences.
-- Fixed an offline cache mismatch caused by `Vary: Origin` on prefetched module assets. Both browser projects now pass offline reload.
-- Browser voice input and notification controls pass with API stubs. Actual speech recognition, microphone permissions, and notification delivery are not yet verified on a real device, so those bonus tasks remain unchecked.
-- Local innings summaries with three highlights are implemented and persisted; configured-provider summary ranking still needs a real API-key test. G2 remains unchecked until then.
-- Docker recipe is included but was not built here. Real LLM calls, Redis, public deployment and public-network latency remain unverified.
+- `npm test`: 47/47 tests passed (35 top-level and 12 subtests), exit 0. Covers scoring/auth/roles, prediction races/locks, moderation, restart recovery, replay, AI budgets/provider fixtures, lifecycle and backups. Core fan-out: 500/500 deliveries, worst local latency 27 ms.
+- `npm run test:load`: 50 clients, 500/500 deliveries, no duplicates or sequence errors; median 18 ms, p95 34 ms, max 37 ms at the default 2.5-second simulator cadence. Local measurement only.
+- `npm run test:reconnect`: passed; disconnected across two deliveries, replayed both, then received live updates with no gaps/duplicates. Six received deliveries matched persisted scores.
+- `npm run test:e2e`: 10/10 passed in installed Chrome, desktop and mobile viewports, exit 0 in 41.8 seconds. Includes signup, predictions, two-tab chat, abuse rejection, grounded Q&A/refusal, scorecard/filter controls, keyboard dismissal, responsive width, offline reload/reconnect and browser permission failure handling. This command also passed the production build with Vite 6.4.6. Screenshots were inspected. An earlier sandboxed run passed eight tests but required cleanup of its isolated server; the final run exited cleanly outside the sandbox.
+- Running development frontend and API health both returned HTTP 200. Existing `.env`, accounts and persistent database were not overwritten; their simulator remains active.
+- Release packaging passed: 53 files; no private runtime paths or configured secret values. The extracted package served its health endpoint, production HTML/JavaScript and a correct scored delivery with isolated in-memory storage, using the installed workspace dependencies. `git diff --check` passed. `TASKS.md` inside the archive is synchronized with this handoff.
+- Earlier on 2026-12-25, `npm run test:provider` passed 6/6 against real Groq `openai/gpt-oss-120b`, exit 0, using isolated in-memory storage. All six commentary selections were stored as `llm`; the provider ranked exactly three stored summary highlights; Q&A selected the correct fact; friendly chat was accepted; harassment was blocked with 422; unsupported external questions were refused.
+- The running Groq account was observed in provider cooldown during final checks (831 seconds remaining at observation). Sustained real-provider use is therefore NOT verified. Do not repeatedly run feature validation during cooldown or claim the quota issue is eliminated. Shared 8-total/4-background request budgets and Retry-After handling passed controlled-clock/local-provider tests; provider token/day quotas remain external.
 
-Run locally: `npm ci`, copy `.env.example` to `.env` if absent, then `npm run dev`. Client: http://127.0.0.1:5173. Production: `npm run build` then `npm start` at http://127.0.0.1:3001. See README.md for details.
+Remaining work and exact next steps:
+
+1. Finish connecting Render here, then inspect the selected workspace and any existing services before creating anything. The user already confirmed their account is ready; do not ask them to create it again. Verify the GitHub revision and CI status. `render.yaml` defines one paid Node service with persistent disk, manual deployments, a provider-key prompt and automatic Render origin selection. It was reviewed against current docs but not applied or API-validated. Prepare a concrete service/cost preview before any required paid-service approval. If the connector is unavailable, use the README dashboard instructions and ask for the resulting public URL. No public hosting destination has been verified.
+2. After deployment, verify browser flows and persistence across a redeploy, then set `LOAD_TEST_URL` and run `npm run test:load` and `npm run test:reconnect`. Record the public URL and measurements before checking off those tasks.
+3. After the provider account quota recovers, stop competing instances and recheck real AI features and sustained usage. `LLM_BACKGROUND_REQUESTS_PER_MINUTE=0` can reserve provider quota for interactive features; the user's `.env` was intentionally left unchanged.
+4. Optional: verify real microphone recognition and actual OS notification delivery on a supported device. Controls are implemented and stub-tested, but those device results are not claimed. Redis/shared durable storage remains unimplemented and is not required for this single-instance release.
+
+Docker is unavailable here, so the Docker recipe remains unbuilt. The GitHub Actions workflow is prepared; verify its remote run after publication. Real-device bonuses, Redis scaling and public-network latency must remain unchecked.
+
+Run now: open http://127.0.0.1:5173 while the existing development process is running. For a new production-style local run, stop that process first, then double-click `Start-Krikbuzz.cmd` and open http://127.0.0.1:3001. See START-HERE.md and README.md.

@@ -14,6 +14,9 @@
     "start": "node server/index.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
     "test:load": "node scripts/load-test.js",
+    "test:reconnect": "node scripts/reconnect-test.js",
+    "db:backup": "node scripts/backup.js",
+    "test:provider": "node scripts/validate-provider.js",
     "test:e2e": "npm run build && playwright test",
     "admin:create": "node scripts/create-admin.js"
   },

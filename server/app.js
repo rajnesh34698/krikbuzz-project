@@ -10,7 +10,7 @@ import { AIService, commentaryOptions, inningsSummary } from './ai.js';
 import { createHub } from './hub.js';
 
 class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, retryAfterMs) { super(message); this.status = status; this.retryAfterMs = retryAfterMs; }
 }
 const fail = (status, message) => { throw new HttpError(status, message); };
 const textField = (body, key, min, max) => {
@@ -25,12 +25,15 @@ export async function createApplication(options = {}) {
   let state = saved ? JSON.parse(saved.state) : initialMatch(options.maxOvers || 20);
   if (!saved) db.prepare('INSERT INTO matches(id,state) VALUES(?,?)').run('demo', JSON.stringify(state));
   const ai = options.ai || new AIService({ key: process.env.LLM_API_KEY, baseUrl: process.env.LLM_BASE_URL,
-    model: process.env.LLM_MODEL, timeout: Number(process.env.LLM_TIMEOUT_MS) || 6000 });
+    model: process.env.LLM_MODEL, timeout: Number(process.env.LLM_TIMEOUT_MS) || 6000,
+    requestsPerMinute: process.env.LLM_REQUESTS_PER_MINUTE, backgroundRequestsPerMinute: process.env.LLM_BACKGROUND_REQUESTS_PER_MINUTE });
   const app = express();
   app.disable('x-powered-by');
   if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1);
   const server = createServer(app);
-  const origins = new Set(options.origins || (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001').split(',').map(s => s.trim()));
+  let stopping = false;
+  let closePromise;
+  const origins = new Set(options.origins || (process.env.ALLOWED_ORIGINS || process.env.RENDER_EXTERNAL_URL || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001').split(',').map(s => s.trim()));
   app.use((req, res, next) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin',
       'Permissions-Policy': 'camera=(), geolocation=()',
@@ -44,6 +47,8 @@ export async function createApplication(options = {}) {
     next();
   });
   app.use(express.json({ limit: '8kb' }));
+  const requireRunning = () => { if (stopping) fail(503, 'The server is shutting down. Please retry shortly.'); };
+  app.use((req, res, next) => { requireRunning(); next(); });
   const counters = new Map();
   function consume(key, max, period) {
     const now = Date.now();
@@ -83,6 +88,7 @@ export async function createApplication(options = {}) {
     });
   }
   function deliverNow(outcome = randomDelivery()) {
+    requireRunning();
     const { state: next, ball, settlement, endedInnings } = deliver(state, outcome);
     ball.commentary = commentaryOptions(ball)[0]; ball.commentarySource = 'local';
     const summary = endedInnings && inningsSummary(endedInnings);
@@ -109,7 +115,7 @@ export async function createApplication(options = {}) {
     if (summary) {
       hub.broadcast('demo', { type: 'summary', summary });
       if (ai.mode === 'llm') ai.enqueue(async () => {
-        const result = await ai.json('Order the 3 stored cricket highlights by interest. Return JSON {"order": [0,1,2]} with each index exactly once. No new content.', { highlights: summary.highlights });
+        const result = await ai.json('Order the 3 stored cricket highlights by interest. Return JSON {"order": [0,1,2]} with each index exactly once. No new content.', { highlights: summary.highlights }, { background: true });
         if (!Array.isArray(result.order) || result.order.length !== 3 || new Set(result.order).size !== 3 || !result.order.every(n => Number.isInteger(n) && n >= 0 && n <= 2) || ai.closed) return;
         const enhanced = { ...summary, source: 'llm', highlights: result.order.map(i => summary.highlights[i]) };
         db.prepare('UPDATE summaries SET data=? WHERE match_id=? AND game=? AND innings=?').run(JSON.stringify(enhanced), 'demo', ball.game, ball.innings);
@@ -121,7 +127,8 @@ export async function createApplication(options = {}) {
   }
 
   app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
-  app.get('/api/status', (req, res) => res.json({ ai: ai.mode, model: ai.mode === 'llm' ? ai.model : null, simulator: simulatorEnabled, ballIntervalMs: interval }));
+  app.get('/api/status', (req, res) => res.json({ ai: ai.mode, model: ai.mode === 'llm' ? ai.model : null,
+    aiRateLimit: ai.mode === 'llm' ? ai.rateLimit : null, simulator: simulatorEnabled, ballIntervalMs: interval }));
   app.post('/api/auth/signup', async (req, res) => {
     consume(`auth:${req.ip}`, 30, 600000);
     const email = textField(req.body, 'email', 3, 254).toLowerCase();
@@ -129,7 +136,8 @@ export async function createApplication(options = {}) {
     const password = textField(req.body, 'password', 8, 128);
     const name = textField(req.body, 'name', 2, 40);
     try {
-      const user = await createUser(db, { email, password, name });
+      const user = await createUser(db, { email, password, name }, 'fan', requireRunning);
+      requireRunning();
       res.status(201).json(issueSession(db, user));
     } catch (error) {
       if (error.code?.startsWith('ERR_SQLITE') && /UNIQUE/.test(error.message)) fail(409, 'This email is already registered.');
@@ -142,6 +150,7 @@ export async function createApplication(options = {}) {
     const password = textField(req.body, 'password', 1, 128);
     const user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
     const valid = await verifyPassword(password, user?.password_hash || dummyPassword);
+    requireRunning();
     if (!user || !valid) fail(401, 'Email or password is incorrect.');
     res.json(issueSession(db, user));
   });
@@ -188,13 +197,16 @@ export async function createApplication(options = {}) {
     const text = textField(req.body, 'text', 1, 280);
     const now = Date.now();
     const stored = db.prepare('SELECT created_at FROM chat WHERE user_id=? AND created_at>?').all(req.user.id, now - 10000).map(r => r.created_at);
-    const reservations = (chatReservations.get(req.user.id) || []).filter(t => t > now - 10000);
-    if (stored.length + reservations.length >= 5) fail(429, 'Chat limit reached: 5 messages per 10 seconds.');
-    reservations.push(now); chatReservations.set(req.user.id, reservations);
+    // Pending moderation keeps its slot until it finishes, even beyond 10 seconds.
+    const reservations = chatReservations.get(req.user.id) || new Set();
+    if (stored.length + reservations.size >= 5) fail(429, 'Chat limit reached: 5 messages per 10 seconds.');
+    const reservation = {};
+    reservations.add(reservation); chatReservations.set(req.user.id, reservations);
     try {
       let moderation;
       try { moderation = await ai.moderate(text); }
-      catch { fail(503, 'Chat moderation is temporarily unavailable. Please try again.'); }
+      catch (error) { throw new HttpError(503, 'Chat moderation is temporarily unavailable. Please try again.', error.retryAfterMs); }
+      requireRunning();
       if (!moderation.allowed) fail(422, 'Keep it friendly. This message was blocked for abuse.');
       const message = { id: randomUUID(), text, userId: req.user.id, name: req.user.name, createdAt: Date.now(), moderationSource: moderation.source };
       db.prepare('INSERT INTO chat(id,match_id,user_id,text,moderation_source,created_at) VALUES(?,?,?,?,?,?)')
@@ -202,9 +214,8 @@ export async function createApplication(options = {}) {
       hub.broadcast(req.matchId, { type: 'chat', message });
       res.status(201).json({ message });
     } finally {
-      const pending = chatReservations.get(req.user.id) || [];
-      const index = pending.indexOf(now); if (index >= 0) pending.splice(index, 1);
-      if (!pending.length) chatReservations.delete(req.user.id);
+      reservations.delete(reservation);
+      if (!reservations.size) chatReservations.delete(req.user.id);
     }
   });
   app.post('/api/matches/:id/ask', auth, async (req, res) => {
@@ -235,7 +246,8 @@ export async function createApplication(options = {}) {
   app.use((error, req, res, next) => {
     const status = error.status || 500;
     if (status >= 500) console.error(`Request failed (${status}): ${error.message}`);
-    if (status === 429) res.setHeader('Retry-After', '10');
+    if (error.retryAfterMs) res.setHeader('Retry-After', String(Math.max(1, Math.ceil(error.retryAfterMs / 1000))));
+    else if (status === 429) res.setHeader('Retry-After', '10');
     res.status(status).json({ error: status >= 500 ? 'The server could not complete this request. Please try again.' : error.message });
   });
   const interval = Math.min(3000, Math.max(100, Number(options.ballIntervalMs ?? process.env.BALL_INTERVAL_MS) || 2500));
@@ -245,7 +257,18 @@ export async function createApplication(options = {}) {
   // Recover commentary work that was interrupted by a restart (bounded queue).
   if (ai.mode === 'llm') for (const row of db.prepare("SELECT data FROM balls WHERE commentary_source!='llm' ORDER BY seq DESC LIMIT 30").all()) updateCommentary(JSON.parse(row.data));
   return { app, server, db, ai, hub, deliverNow, getState: () => state,
-    listen: (port = 3001, host = '127.0.0.1') => new Promise(resolveListen => server.listen(port, host, () => resolveListen(server.address()))),
-    close: async () => { clearInterval(timer); clearInterval(cleanup); ai.close(); hub.close();
-      await new Promise(resolveClose => { server.close(resolveClose); server.closeAllConnections(); }); db.close(); } };
+    listen: (port = 3001, host = '127.0.0.1') => new Promise((resolveListen, rejectListen) => {
+      if (stopping) { rejectListen(new Error('The application is closed.')); return; }
+      const onError = error => { server.off('listening', onListening); rejectListen(error); };
+      const onListening = () => { server.off('error', onError); resolveListen(server.address()); };
+      server.once('error', onError); server.once('listening', onListening);
+      server.listen(port, host);
+    }),
+    close: () => {
+      if (closePromise) return closePromise;
+      stopping = true;
+      clearInterval(timer); clearInterval(cleanup); ai.close(); hub.close();
+      closePromise = new Promise(resolveClose => { server.close(resolveClose); server.closeAllConnections(); }).then(() => db.close());
+      return closePromise;
+    } };
 }

@@ -1,12 +1,13 @@
 import { WebSocket } from 'ws';
 import { createApplication } from '../server/app.js';
+import { AIService } from '../server/ai.js';
 
 const target = process.env.LOAD_TEST_URL?.replace(/\/$/, '');
 const clientCount = Number(process.env.LOAD_CLIENTS) || 50;
 const ballCount = Number(process.env.LOAD_BALLS) || 10;
 let service; const sockets = [];
 try {
-  if (!target) service = await createApplication({ databasePath: ':memory:', simulatorEnabled: true, ballIntervalMs: 2500 });
+  if (!target) service = await createApplication({ databasePath: ':memory:', simulatorEnabled: true, ballIntervalMs: 2500, ai: new AIService() });
   const address = service && await service.listen(0);
   const base = target || `http://127.0.0.1:${address.port}`;
   const response = await fetch(`${base}/api/matches`);
@@ -16,13 +17,15 @@ try {
   const clients = await Promise.all(Array.from({ length: clientCount }, () => new Promise((resolveClient, reject) => {
     const socket = new WebSocket(`${base.replace(/^http/, 'ws')}/ws?matchId=demo&since=${baseline}`);
     sockets.push(socket);
-    const client = { received: new Map(), duplicates: 0, readySeq: baseline };
+    const client = { received: new Map(), duplicates: 0, outOfOrder: 0, lastSeq: baseline, readySeq: baseline };
     const timeout = setTimeout(() => reject(new Error('Client could not connect within 10 seconds')), 10000);
     socket.on('error', reject);
     socket.on('message', raw => {
       const event = JSON.parse(raw);
       if (event.type === 'ball') {
         if (client.received.has(event.seq)) client.duplicates++;
+        if (event.seq !== client.lastSeq + 1) client.outOfOrder++;
+        client.lastSeq = event.seq;
         client.received.set(event.seq, { seq: event.seq, latency: Date.now() - event.createdAt });
       }
       if (event.type === 'ready') { clearTimeout(timeout); client.readySeq = event.seq; resolveClient(client); }
@@ -37,6 +40,7 @@ try {
   const latencies = [];
   for (const client of clients) {
     if (client.duplicates) throw new Error('Duplicate delivery received.');
+    if (client.outOfOrder) throw new Error('Delivery arrived out of sequence.');
     for (let seq = start + 1; seq <= start + ballCount; seq++) {
       const delivery = client.received.get(seq);
       if (!delivery) throw new Error(`Missing sequence ${seq}`);

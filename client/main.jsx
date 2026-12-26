@@ -129,7 +129,8 @@ function AskMatch({ user, onSignIn, ai }) {
     const r = new Speech(); recognition.current = r; r.lang = 'en-IN'; r.interimResults = false;
     r.onresult = e => setQuestion(e.results[0][0].transcript); r.onend = () => setListening(false);
     r.onerror = () => { setError('Microphone unavailable. Check your browser permissions or type your question.'); setListening(false); };
-    try { r.start(); setListening(true); } catch { setListening(false); }
+    setError(''); setListening(true);
+    try { r.start(); } catch { setListening(false); setError('Microphone unavailable. Check your browser permissions or type your question.'); }
   }
   return <section className="panel ask-panel"><div className="panel-heading"><span className="icon-tile purple"><Icon name="spark" /></span><h2>Ask the match</h2><span className="subtle-badge">{ai === 'llm' ? 'AI CONNECTED' : 'LOCAL MODE'}</span></div>
     <p className="panel-description">A little more insight. Every answer backed by this match.</p>
@@ -189,9 +190,11 @@ function App() {
   async function toggleNotifications() {
     if (!('Notification' in window)) { setToast('Notifications are unavailable in this browser.'); return; }
     if (notifications) { setNotifications(false); setToast('Wicket alerts turned off.'); return; }
-    const permission = await Notification.requestPermission();
-    if (permission === 'granted') { setNotifications(true); setToast('Wicket alerts are on while this page is open.'); }
-    else setToast('Allow notifications in browser settings to receive wicket alerts.');
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission === 'granted') { setNotifications(true); setToast('Wicket alerts are on while this page is open.'); }
+      else setToast('Allow notifications in browser settings to receive wicket alerts.');
+    } catch { setToast('Notifications are unavailable. Check your browser permissions.'); }
   }
   async function logout() {
     try { await api('/auth/logout', {}); setToken(null); setUser(null); }

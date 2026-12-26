@@ -4,6 +4,8 @@ A mobile-first, always-live cricket match centre: scoreboard, sequenced deliveri
 
 **Progress and next-session notes: [TASKS.md](TASKS.md).** This is a simulated India–Australia T20, not a real match feed. No accounts or API keys are bundled.
 
+**Start here: [START-HERE.md](START-HERE.md).** On Windows, double-click `Start-Krikbuzz.cmd` to install missing dependencies, build and start the app. It preserves an existing `.env` and database. Stop an already-running development server first if it occupies port 3001.
+
 ## Run locally
 
 Requires **Node.js 22.19+** and npm. The built-in `node:sqlite` module prints an experimental warning on Node 22; this is expected.
@@ -15,7 +17,7 @@ npm ci
 Copy `.env.example` to `.env` without overwriting an existing configuration. PowerShell:
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item .env.example .env }
 npm run dev
 ```
 
@@ -54,13 +56,33 @@ Set these variables to connect an OpenAI-compatible chat-completions provider:
 ```dotenv
 LLM_BASE_URL=https://api.groq.com/openai/v1
 LLM_API_KEY=your-provider-key
-LLM_MODEL=llama-3.3-70b-versatile
+LLM_MODEL=openai/gpt-oss-120b
 LLM_TIMEOUT_MS=6000
 ```
 
 Restart the server after changing configuration. Never commit `.env`. Groq is the example; other compatible providers require their own base URL and model. `/api/status` reports `ai: "llm"` when a key is configured, which is a configuration indicator, not a successful-provider health check.
 
-Without a key, commentary and Q&A use clearly labeled deterministic local responses. Chat uses a local abuse filter. **Actual LLM integration remains an external validation task until a real provider key is configured and exercised.** Configured-provider moderation failures fail closed with HTTP 503; they do not publish unchecked chat.
+The server defaults to **8 provider requests per rolling minute**, with at most **4 background commentary/summary requests**, leaving capacity for chat moderation and Q&A. These defaults apply even when the settings are absent from your existing `.env`; no configuration change is required. To adjust them to your account's quota, use `LLM_REQUESTS_PER_MINUTE` and `LLM_BACKGROUND_REQUESTS_PER_MINUTE` (set the latter to `0` to keep all background text local). Skipped AI upgrades retain the immediate grounded local commentary and stored summary. No deliveries wait for a provider slot.
+
+A provider HTTP 429 pauses all AI calls for its `Retry-After` interval, or 60 seconds when that header is missing/invalid. Calls resume on subsequent requests after cooldown and budget availability. Expected background skips are silent and are not queued for retry. Q&A falls back to stored facts; configured-provider chat continues to fail closed with HTTP 503 and a `Retry-After` header. `/api/status` includes `aiRateLimit` with the budgets, remaining local request allowance and provider cooldown seconds.
+
+These are per-process request controls, not a token/day quota guarantee. Other uses of the same provider account, daily quotas and token limits can still produce 429s; the cooldown then applies. Restarting resets local counters without resetting provider quotas. See [Groq's rate-limit documentation](https://console.groq.com/docs/rate-limits). For local testing, restart `npm run dev`, open http://127.0.0.1:5173, and allow any existing provider cooldown to expire before testing chat.
+
+Without a key, commentary and Q&A use clearly labeled deterministic local responses. Chat uses a local abuse filter. **Real-provider validation passed on 2026-12-25 with Groq and `openai/gpt-oss-120b`: all six checks passed.** Revalidate when changing the provider or model. Configured-provider moderation failures fail closed with HTTP 503; they do not publish unchecked chat.
+
+For Groq-hosted GPT-OSS 20B/120B, requests use low reasoning effort and a 1024-token completion budget, and omit reasoning from the returned response. The earlier 160-token budget caused JSON validation errors with this model. Other compatible provider/model combinations retain the generic request settings. See [Groq's reasoning parameters](https://console.groq.com/docs/reasoning).
+
+After configuring the key, base URL and model in your local `.env` or environment, run:
+
+```sh
+npm run test:provider
+```
+
+This command starts an isolated local server with an in-memory database, disables automatic simulation, creates a temporary fan, and completes a synthetic one-over innings. It makes 10 provider requests on a successful run: six commentary selections, one summary ranking, one grounded Q&A selection, and two moderation decisions. It verifies stored commentary and the three summary highlights, accepts friendly chat, rejects harassment, and checks refusal of an unsupported external question. Existing accounts, scores and database files are untouched.
+
+The validation process explicitly allows its 10 test requests (7 background); the running app keeps the more conservative 8/4 defaults. Stop other local instances before provider validation so they do not compete for the same account quota. This is a feature check, not sustained-workload validation; it can still fail when the provider account is rate limited.
+
+The JSON report lists six checks with pass/fail results and timings. Missing credentials, invalid responses, local fallbacks in provider checks, or failed checks produce a nonzero exit code. Logs exclude credentials and raw provider responses. A passing result verifies the configured provider at that time; record it in `TASKS.md` before checking off external AI validation or G2. It does not verify public deployment. `npm test` tests this validation workflow against a local HTTP fixture without contacting a real provider.
 
 ### Preventing invented statistics
 
@@ -68,7 +90,7 @@ Without a key, commentary and Q&A use clearly labeled deterministic local respon
 - Every ball immediately receives commentary rendered from that ball's data. The feed is broadcast before background AI work starts. A bounded queue with two workers lets the provider select a grounded commentary option; the server accepts only a valid option index. The provider cannot add an invented shot, player or number.
 - Ask the match builds facts from stored match state and deliveries. Supported intents cover score, top scorer, wickets, boundaries, run rates, chase target, batting pair, most recent bowler, last ball, summary and result. Unknown topics and historical/external facts are refused.
 - The model can select a fact ID, never supply the displayed statistic. The server renders the selected fact. An invalid selection or provider failure uses the deterministic supported answer. Responses include `asOfSeq` so fans know the snapshot they describe.
-- Innings summaries contain three stored-data highlights. A configured LLM may rank those highlights; it cannot fabricate new ones. Until a provider call is verified, this remains a local summary feature.
+- Innings summaries contain three stored-data highlights. A configured LLM may rank those highlights; it cannot fabricate new ones. Stored provider-ranked highlights were verified against Groq on 2026-12-25.
 
 This intentionally restricts commentary variety and Q&A breadth to protect factual accuracy. Local moderation is a fallback, not a replacement for semantic AI moderation.
 
@@ -94,7 +116,7 @@ JSON request/response bodies. Authenticated routes use `Authorization: Bearer <t
 | `POST /api/matches/:id/ask` | Bearer | `{question}` → `{answer,source,grounded,asOfSeq}` |
 | `GET /api/matches/:id/summaries` | None | `{summaries:[...]}`, latest six completed innings |
 | `POST /api/matches/:id/simulate` | Admin bearer | `{}` for random delivery; or `{runs,wicket?,extra?}` → `{ball,match}` |
-| `GET /api/status` | None | AI configuration mode and simulator interval |
+| `GET /api/status` | None | AI configuration mode, local AI budgets/cooldown (`aiRateLimit`), and simulator interval |
 
 `innings` is 1 or 2; `over` is **one-based** (1–20); `bucket` is exactly `0-5`, `6-10`, or `11+`. Use `match.predictionTarget` as the authoritative window. Predict the next available over during the current over. Its first delivery locks it, including a wide or no-ball. A unique database constraint prevents duplicate predictions. The completed over's total includes extras: 10 points for the exact bucket, 3 for an adjacent bucket, 0 otherwise. A final partial over is scored; future overs never played are voided for 0 points.
 
@@ -128,11 +150,17 @@ Do not reuse ball sequence numbers or delete delivery history while promising un
 npm test
 npm run build
 npm run test:load
+npm run test:reconnect
 npm run test:e2e
 ```
 
+Run `npm run test:provider` separately after configuring real provider credentials; it is intentionally excluded from `npm test`.
+
 - Unit/contract tests cover auth, server roles, duplicate prediction races, lock on an opening wide, bucket boundaries, partial-innings settlement, chat moderation/rate limits, grounded AI selection, scoring/extras/free hits, restart recovery, ordered replay and 50-client fan-out.
+- AI quota tests use a controlled clock and local provider fixtures: three minutes of delivery traffic, concurrent request reservation, background bursts, numeric/date/missing `Retry-After`, cooldown recovery, grounded Q&A fallback, fail-closed chat, and continued committed WebSocket deliveries without provider calls during cooldown. These do not contact Groq or establish sustained real-provider results.
 - The standalone load test uses the real default 2.5-second simulator cadence, 50 clients and 10 deliveries. It creates an isolated in-memory server and reports delivery counts and latency.
+- The reconnect command disconnects across multiple deliveries, resumes from the saved cursor, checks replay/live order and compares received scores with persisted HTTP history. Local verification is isolated and never calls the LLM.
+- Lifecycle tests cover slow moderation reservations, shutdown during a request, occupied ports and malformed WebSocket URLs. Backup tests verify committed WAL data, source writability, integrity and refusal to overwrite files.
 - Browser tests use isolated storage and an in-memory test server at port 3101, with a faster 500 ms simulator. They exercise desktop/mobile layouts, signup, predictions, two-tab chat, abuse rejection, Q&A, offline reload and replay. Voice and notification API controls use browser stubs; real speech recognition and notification delivery depend on browser support and permission.
 - Browser tests use installed Windows Chrome/Edge when available. Else run `npx playwright install chromium`, or set `BROWSER_EXECUTABLE` to an installed Chromium browser. Screenshots go to ignored `artifacts/`; failure traces go to ignored `test-results/`.
 
@@ -141,10 +169,25 @@ Against a deployed URL, in PowerShell:
 ```powershell
 $env:LOAD_TEST_URL = 'https://your-public-host.example'
 npm run test:load
+npm run test:reconnect
 Remove-Item Env:LOAD_TEST_URL
 ```
 
 `LOAD_CLIENTS` and `LOAD_BALLS` override the counts. Remote wall-clock latency needs synchronized client/server clocks. Local results are not evidence of public-network latency.
+
+GitHub Actions runs the core, load, reconnect, build and browser checks using isolated data and no provider key. The workflow is included in `.github/workflows/ci.yml`; its remote execution must be verified after pushing these changes.
+
+## Backup and restore
+
+```sh
+npm run db:backup
+```
+
+This reads the configured database using SQLite's online backup API, writes a new timestamped file under ignored `backups/`, and checks database integrity and foreign keys. It can run while the server is writing to WAL. It refuses to overwrite any existing destination. An explicit path can be supplied with `npm run db:backup -- backups/my-copy.sqlite`. Backups include accounts and sessions; keep them private and copy them to separate secure storage.
+
+To restore, stop the server, preserve its current database and sidecar files, then copy the verified backup to a **new database filename** and set `DATABASE_PATH` to that path before restarting. Never replace a database while the server is running. Cached browser scores from a newer database may be ahead of a restored snapshot; the app resets the cursor and reloads it. Keep delivery history when restoring.
+
+To prepare a shareable Windows release after building, run `powershell -NoProfile -File scripts/package-release.ps1`. The archive in `releases/` includes source, the production build, tests and documentation. Its explicit file list excludes `.env`, database files, backups, accounts, dependencies and Git metadata. Recipients need Node.js and internet access for `npm ci`.
 
 ## Architecture and scale walkthrough
 
@@ -178,7 +221,19 @@ docker run --env-file .env -e HOST=0.0.0.0 -p 3001:3001 -v krikbuzz-data:/app/da
 
 Set `ALLOWED_ORIGINS=https://your-public-host.example` to the exact frontend origin. The Dockerfile sets `HOST=0.0.0.0` and `DATABASE_PATH=/app/data/krikbuzz.sqlite`; keep these values when deploying. If a trusted reverse proxy supplies client IPs, set `TRUST_PROXY=true` only with one controlled proxy hop. Forward `/ws` upgrades and use a timeout longer than the 25-second heartbeat interval. Keep a single replica. Back up SQLite consistently using its backup tooling or a stopped service; copying only the main file during WAL writes is insufficient.
 
-The Docker recipe is provided but has not been built or deployed in this workspace. Public hosting, real-provider AI verification, public-network load results and Redis scaling remain in [TASKS.md](TASKS.md).
+The Docker recipe is provided but has not been built or deployed in this workspace. Public hosting, public-network load results and Redis scaling remain in [TASKS.md](TASKS.md).
+
+### Render deployment handoff
+
+`render.yaml` defines one Node 22.19 service, a 1 GB persistent disk at `/var/data`, a health check, manual deployments and a private prompt for the provider key. **This uses paid compute and storage**; review the dashboard price before creating it. Render supports WebSockets and requires paid service compute for a persistent disk. See the official [Blueprint reference](https://render.com/docs/blueprint-spec), [disk guide](https://render.com/docs/disks) and [WebSocket guide](https://render.com/docs/websocket).
+
+1. Push this reviewed source, including `render.yaml`, to your GitHub repository. Keep `.env` and all runtime data out of Git.
+2. In your Render account choose **New → Blueprint**, connect the repository and review the proposed service and cost.
+3. Enter `LLM_API_KEY` privately. The app automatically allows the HTTPS URL Render supplies in `RENDER_EXTERNAL_URL`, so you do not need to guess the assigned hostname. For a custom domain, set `ALLOWED_ORIGINS` to the exact HTTPS frontend origin (comma-separated for multiple origins); this overrides the automatic value. Do not copy your local `ALLOWED_ORIGINS` into Render. See [Render's environment variables](https://render.com/docs/environment-variables).
+4. Deploy once. Keep one instance and preserve the disk; do not scale this SQLite deployment horizontally. A disk-backed redeploy may briefly disconnect clients, which will replay missed deliveries.
+5. Open `/api/health`, then test signup, predictions, chat and Q&A in the public app. Run the remote load and reconnect commands above. Verify a redeploy retains the score and test account before marking deployment complete.
+
+The template has been reviewed against current documentation but has not been applied to a hosting account or validated by Render's API. No public deployment is claimed. The release can also run on another persistent WebSocket-capable Node host.
 
 ## Offline, voice and wicket alerts
 

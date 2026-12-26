@@ -46,3 +46,48 @@ test('slow AI does not block the bounded commentary work queue', async () => {
   await new Promise(r => setTimeout(r, 30)); assert.ok(completed > 0);
   ai.close();
 });
+
+test('provider parsing rejects malformed envelopes without exposing response text', async () => {
+  const secret = 'credential-that-must-not-appear-in-errors';
+  for (const content of [secret, 'null', '[]', '42', '"unexpected string"', undefined]) {
+    const ai = new AIService({ key: 'test-key', fetchImpl: async () => ({ ok: true,
+      json: async () => ({ choices: [{ message: { content } }] }) }) });
+    await assert.rejects(ai.json('Test', {}), { message: 'Invalid LLM response' });
+    ai.close();
+  }
+  for (const fetchImpl of [
+    async () => { throw new Error(secret); },
+    async () => ({ ok: true, json: async () => { throw new Error(secret); } }),
+  ]) {
+    const ai = new AIService({ key: 'test-key', fetchImpl });
+    await assert.rejects(ai.json('Test', {}), error => !error.message.includes(secret));
+    ai.close();
+  }
+});
+
+test('Groq GPT-OSS requests reserve completion budget and suppress returned reasoning', async () => {
+  for (const [baseUrl, model, expectedReasoning] of [
+    ['https://api.groq.com/openai/v1', 'openai/gpt-oss-120b', true],
+    ['https://api.groq.com/openai/v1', 'openai/gpt-oss-20b', true],
+    ['https://api.groq.com/openai/v1', 'another-model', false],
+    ['https://provider.example/v1', 'openai/gpt-oss-120b', false],
+    ['https://api.groq.com.example/v1', 'openai/gpt-oss-120b', false],
+  ]) {
+    let request;
+    const ai = new AIService({ key: 'test-key', baseUrl, model, fetchImpl: async (_url, options) => {
+      request = JSON.parse(options.body);
+      return { ok: true, json: async () => ({ choices: [{ message: { content: '{"index":0}' } }] }) };
+    } });
+    await ai.commentary(deliver(initialMatch(), { runs: 4 }).ball);
+    if (expectedReasoning) {
+      assert.equal(request.max_completion_tokens, 1024);
+      assert.equal(request.reasoning_effort, 'low');
+      assert.equal(request.include_reasoning, false);
+      assert.equal(Object.hasOwn(request, 'max_tokens'), false);
+    } else {
+      assert.equal(request.max_tokens, 160);
+      for (const key of ['max_completion_tokens', 'reasoning_effort', 'include_reasoning']) assert.equal(Object.hasOwn(request, key), false);
+    }
+    ai.close();
+  }
+});
