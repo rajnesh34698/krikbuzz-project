@@ -1,37 +1,35 @@
-# Paid compute and disk are required. Review Render's price before creating.
+# Free development/demo hosting. No paid disk or external AI key is required.
+# SQLite data is temporary: restarting, redeploying or sleeping resets it.
 # Single instance: SQLite and the simulator must not be scaled horizontally.
 services:
   - type: web
     name: krikbuzz-live
     runtime: node
-    plan: 0.5c-512mb
+    plan: free
     numInstances: 1
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     autoDeployTrigger: 'off'
-    disk:
-      name: krikbuzz-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: NODE_VERSION
         value: 22.19.0
       - key: NODE_ENV
+        # Optimized hosted build; this does not select a paid hosting plan.
         value: production
       - key: HOST
         value: 0.0.0.0
       - key: DATABASE_PATH
-        value: /var/data/krikbuzz.sqlite
+        value: ./data/krikbuzz.sqlite
       - key: LLM_BASE_URL
         value: https://api.groq.com/openai/v1
       - key: LLM_MODEL
         value: openai/gpt-oss-120b
-      - key: LLM_API_KEY
-        sync: false
+      # Optional: add LLM_API_KEY privately in Render for real provider calls.
+      # Without it, commentary, Q&A and moderation run locally.
       - key: LLM_REQUESTS_PER_MINUTE
         value: '8'
       - key: LLM_BACKGROUND_REQUESTS_PER_MINUTE
-        value: '4'
+        value: '0'
       # The server uses Render's RENDER_EXTERNAL_URL automatically.
       # Add ALLOWED_ORIGINS only to override it for custom frontend domains.

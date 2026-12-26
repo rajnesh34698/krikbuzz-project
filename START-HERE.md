@@ -38,6 +38,8 @@ Wait for the provider quota to reset or review your account's limits. To save qu
 
 The ZIP is a source/build delivery; dependencies install on the recipient's computer. See [README.md](README.md) for setup, backup, APIs and deployment.
 
-Public hosting is the remaining required delivery step. `render.yaml` and public load/reconnect commands are supplied. Deployment needs a hosting account and approval of its service/storage cost; no hosting account was available in this workspace. Optional Redis scaling is unfinished and is unnecessary for this single-instance version.
+The requested hosting target is a **free development/demo on Render**. Follow [the step-by-step deployment guide](README.md#free-render-demo-step-by-step). `render.yaml` selects Free, creates no paid disk and needs no AI key. Your Render account is ready; public deployment and public load/reconnect verification remain pending.
+
+The free service sleeps when idle, and its hosted accounts and match data reset on restart, redeploy or sleep. Use it for disposable demonstrations. Your local database remains separate. Persistent hosting is deferred; optional Redis scaling is unfinished and unnecessary for this single-instance demo.
 
 The current checklist and exact next steps are in [TASKS.md](TASKS.md).

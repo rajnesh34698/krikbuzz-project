@@ -28,7 +28,8 @@ Read this file and README.md first. Continue from the first unchecked required t
 - [x] README: setup, API contract, credentials setup, architecture, replay, AI guardrails, scale limitations, deployment, walkthrough.
 - [x] Harden slow moderation, shutdown and malformed WebSocket handling; verify regression tests.
 - [x] Add and verify consistent SQLite backup and standalone reconnect commands.
-- [x] Prepare Windows launcher, release packaging, CI workflow and persistent-host deployment template (cloud execution remains unverified).
+- [x] Prepare Windows launcher, release packaging, CI workflow and hosting template (current Render target: free demo; cloud execution remains unverified).
+- [x] Configure Render Free without a paid disk or required provider key, document temporary storage and step-by-step deployment, and rerun core tests/build.
 
 ## Optional enhancements
 
@@ -37,6 +38,7 @@ Read this file and README.md first. Continue from the first unchecked required t
 - [x] Bonus: Offline scorecard via PWA/service worker.
 - [ ] Bonus: Browser voice input for Ask the match (where supported).
 - [ ] Bonus: Opt-in wicket notifications while the app is open.
+- [ ] Deferred by user (2026-12-26): deploy to a WebSocket-capable public host with persistent storage. The requested free Render demo uses temporary SQLite storage and does not satisfy this earlier requirement.
 
 ## External validation / delivery
 
@@ -44,7 +46,7 @@ Read this file and README.md first. Continue from the first unchecked required t
 - [x] Configure a real LLM key and verify commentary, moderation, and Q&A against the provider (Groq, `openai/gpt-oss-120b`, six checks passed on 2026-12-25).
 - [x] Deliver a credential-free source/build ZIP and smoke-test its extracted server and production assets.
 - [ ] Verify sustained real-provider use after the account quota recovers (provider cooldown observed during final checks).
-- [ ] Deploy to a WebSocket-capable public host with persistent storage.
+- [ ] Deploy the requested free development/demo to Render and verify public browser flows. Accept disposable hosted data; persistent hosting is deferred above.
 - [ ] Repeat fan-out and reconnect verification against the public URL.
 
 ## Architecture decisions
@@ -59,13 +61,17 @@ Read this file and README.md first. Continue from the first unchecked required t
 
 Status: Required local features are implemented and verified. The production build is available in `dist/`. Public deployment is still pending. Source repository: https://github.com/rajnesh34698/krikbuzz-project.
 
+Current scope (2026-12-26): the user explicitly requested free development/demo hosting and step-by-step instructions, superseding the earlier paid/persistent Render proposal. `render.yaml` now selects `plan: free`, has no disk, uses `./data/krikbuzz.sqlite`, and requires no LLM key. Background provider requests default to zero in this template. Local deterministic AI keeps the demo usable without provider calls. `NODE_ENV=production` is retained for the optimized hosted runtime, not a paid plan. README and START-HERE now explain deployment, idle sleep, temporary accounts/data, usage limits and optional provider configuration. Free Render does not satisfy persistent hosting or continuous availability; those claims remain unverified/deferred. The local `.env`, database and accounts were not changed.
+
+Free-demo verification (2026-12-26): `npm test` passed 48/48, exit 0; `npm run build` passed, exit 0. Reviewed the template against Render's current free-service and Blueprint documentation. Confirmed the server honors injected `PORT`, creates the SQLite parent directory and exposes provider-independent `/api/health`. No application code changed. No Render API validation or public deployment has occurred. The deployment instructions use the published repository's Blueprint link; no cloud resources are created by this local change.
+
 Deployment preparation (2026-12-26): the user confirmed their Render account is ready. The Render connector was found but was not yet connected; a connection prompt was supplied. The app now uses Render's assigned `RENDER_EXTERNAL_URL` when `ALLOWED_ORIGINS` is absent, avoiding a guessed hostname during first deployment. An explicit origin list still takes priority. HTTP and WebSocket integration tests verify both cases and rejection of unrelated origins. `npm test` passed 48/48, exit 0. No client code changed in this follow-up. The GitHub remote was checked at `dae6d45` before publication, matching the local base; the 48 source candidates passed checks for private runtime paths and configured secret values. The local `.env` and accounts were preserved. The December 25 ZIP remains the earlier release snapshot; GitHub now carries the deployment update.
 
 Publication verified (2026-12-26): pushed application/deployment commit `e1aeabccff9df1d856f649d80262f73dd787ea42` to `origin/main`. [GitHub Actions run 51937558052](https://github.com/rajnesh34698/krikbuzz-project/actions/runs/51937558052) completed successfully, including dependency installation, core tests, load/reconnect checks, production build and desktop/mobile browser tests on Ubuntu. This following documentation-only handoff commit uses `[skip ci]`; no application changes follow that verified code commit. The local server was not reachable at port 3001 during the final check, so start it before local viewing. Public deployment remains unverified.
 
-Connection update (2026-12-26): the user confirmed Render is connected in ChatGPT, and the plugin directory now reports Render installed. However, the current IDE session still exposes no Render deployment tools. Do not repeat the earlier claim that the user has not connected Render or ask them to connect again. The README now includes a direct deployment link using the published repository's `render.yaml`. The user can approve the reviewed service/storage cost and enter `LLM_API_KEY` privately in Render, then provide the public URL for verification here. No Render service, workspace, deployment or billing action has been inspected or created from this IDE session.
+Connection update (2026-12-26): the user confirmed Render is connected in ChatGPT, and the plugin directory reports Render installed. However, the current IDE session still exposes no Render deployment tools. Do not repeat the earlier claim that the user has not connected Render or ask them to connect again. The README includes a direct deployment link using the published repository's `render.yaml`. Follow the current free-demo instructions, then obtain the public URL for verification here. No Render service, workspace, deployment or billing action has been inspected or created from this IDE session.
 
-Latest user request: finish the project and deliver it. Added `Start-Krikbuzz.cmd`, `START-HERE.md`, an online SQLite backup command, public-compatible reconnect verification, a GitHub Actions workflow, a Render deployment template, and a script that packages source/build files without credentials or runtime data. Delivered archive: `releases/Krikbuzz-Live-20261225-155728.zip`.
+Earlier delivery request: finish the project and deliver it. Added `Start-Krikbuzz.cmd`, `START-HERE.md`, an online SQLite backup command, public-compatible reconnect verification, a GitHub Actions workflow, a Render deployment template, and a script that packages source/build files without credentials or runtime data. Delivered archive: `releases/Krikbuzz-Live-20261225-155728.zip`. This archive predates the current free-host configuration; use GitHub for deployment.
 
 Verified changes on 2026-12-25:
 
@@ -88,8 +94,8 @@ Verification:
 
 Remaining work and exact next steps:
 
-1. Continue deployment using Render tools if they become available, inspecting existing services first. Otherwise use the direct deployment link in README and obtain the resulting public URL. The user already connected Render in ChatGPT; the remaining limitation is tool availability in this IDE session. The application revision is published and CI passed. `render.yaml` defines one paid Node service with persistent disk, manual deployments, a provider-key prompt and automatic Render origin selection. It was reviewed against current docs but not applied or API-validated. Review the concrete service/storage cost before provisioning. No public hosting destination has been verified.
-2. After deployment, verify browser flows and persistence across a redeploy, then set `LOAD_TEST_URL` and run `npm run test:load` and `npm run test:reconnect`. Record the public URL and measurements before checking off those tasks.
+1. Use the free deployment link and step-by-step guide in README, verify the review shows Free with no paid resources, deploy, and obtain the public URL. If Render tools become available here, inspect existing services before creating anything. The user already connected Render in ChatGPT; tool availability in this IDE session remains the limitation. Keep the service single-instance and leave the AI key unset initially. Do not provision paid compute/storage under the current request.
+2. After deployment, verify public signup, scoreboard, predictions, chat and Q&A, then set `LOAD_TEST_URL` and run `npm run test:load` and `npm run test:reconnect`. Record the public URL and measurements before checking off those tasks. The free service's filesystem resets on redeploy/restart/sleep; explain recreating demo accounts instead of claiming persistence. Durable hosting needs a separate future decision.
 3. After the provider account quota recovers, stop competing instances and recheck real AI features and sustained usage. `LLM_BACKGROUND_REQUESTS_PER_MINUTE=0` can reserve provider quota for interactive features; the user's `.env` was intentionally left unchanged.
 4. Optional: verify real microphone recognition and actual OS notification delivery on a supported device. Controls are implemented and stub-tested, but those device results are not claimed. Redis/shared durable storage remains unimplemented and is not required for this single-instance release.
 

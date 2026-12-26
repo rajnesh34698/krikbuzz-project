@@ -175,7 +175,7 @@ Remove-Item Env:LOAD_TEST_URL
 
 `LOAD_CLIENTS` and `LOAD_BALLS` override the counts. Remote wall-clock latency needs synchronized client/server clocks. Local results are not evidence of public-network latency.
 
-GitHub Actions runs the core, load, reconnect, build and browser checks using isolated data and no provider key. The workflow is included in `.github/workflows/ci.yml`; its remote execution must be verified after pushing these changes.
+GitHub Actions runs the core, load, reconnect, build and browser checks using isolated data and no provider key. The workflow is included in `.github/workflows/ci.yml`; [run 51937558052](https://github.com/rajnesh34698/krikbuzz-project/actions/runs/51937558052) passed for application commit `e1aeabc` on 2026-12-26. Later revisions need their own CI result.
 
 ## Backup and restore
 
@@ -212,7 +212,41 @@ For horizontal scale: move durable records to Postgres, use one elected simulato
 
 ## Deployment
 
-Deploy one always-on Node service with WebSocket upgrade support, HTTPS termination, and a persistent volume. Static-only hosts and short-lived serverless functions do not run this simulator/hub correctly.
+The current hosting target is a **free development/demo on Render**. Run one Node Web Service for the API, simulator, WebSockets and built frontend. Follow the steps below; the checked-in template selects Free and creates no paid disk or separate database.
+
+### Free Render demo: step by step
+
+1. Open [Deploy this project on Render](https://render.com/deploy?repo=https://github.com/rajnesh34698/krikbuzz-project) and sign in to your Render account. This loads `render.yaml` from the published repository. If asked to authorize GitHub access, select `rajnesh34698/krikbuzz-project` and branch `main`.
+2. If asked for a Blueprint name, enter `krikbuzz-demo`. Review the proposed `krikbuzz-live` **Node Web Service**: its compute plan must be **Free**, with no disk or other paid resources. See [Render's quick-deploy documentation](https://render.com/docs/deploy-to-render).
+3. Keep the settings supplied by the template:
+
+   | Setting | Value |
+   | --- | --- |
+   | Build command | `npm ci --include=dev && npm run build` |
+   | Start command | `npm start` |
+   | Health check path | `/api/health` |
+   | `NODE_VERSION` | `22.19.0` |
+   | `NODE_ENV` | `production` |
+   | `HOST` | `0.0.0.0` |
+   | `DATABASE_PATH` | `./data/krikbuzz.sqlite` |
+   | `LLM_BACKGROUND_REQUESTS_PER_MINUTE` | `0` |
+
+   `NODE_ENV=production` selects the optimized app runtime; the service remains a free development demo. Leave `LLM_API_KEY` unset for initial deployment: commentary, Q&A and moderation work locally without an external provider.
+4. Apply the Blueprint to start deployment. Open the resulting service, watch its deployment logs, and wait for **Live**. No local `.env` upload is needed. In particular, do not copy its localhost `ALLOWED_ORIGINS`; the app automatically uses Render's assigned HTTPS origin.
+5. Open the service's `https://…onrender.com` URL. Create a new fan account using **Join the stands**, then try the scoreboard, predictions, chat and Ask the match. Your computer's accounts and `.env` are not uploaded. Visit `<your-service-url>/api/health`; it should return `{"status":"ok"}`.
+6. Share the public URL for verification. Run the remote load/reconnect commands above before marking those tasks complete. Future code updates are deployed manually from the service's **Manual Deploy** menu.
+
+**Free-host limits:** after 15 minutes without inbound traffic, the service sleeps; waking takes about a minute. Hosted SQLite data, including accounts and scores, is lost on restart, redeploy or sleep. Free services cannot attach a persistent disk. Use disposable demo accounts. Usage quotas apply, and bandwidth/build overages can be billed when a payment method is present; check Billing usage and spend controls. See [Render's free-service limits](https://render.com/docs/free). This configuration does not satisfy durable hosting or an always-on demo requirement.
+
+Optional real AI: after the demo works, add your existing `LLM_API_KEY` privately under the service's Environment settings, then save/redeploy. The template already supplies the Groq base URL and model. Keep background requests at `0` to reserve quota for interactive features. Provider quotas and pricing are separate from Render; local mode needs no key. Never paste a key into GitHub or chat.
+
+Hosted signup creates fans only. Admin creation remains a local operator action; the free service has no shell access for that script. After a hosted data reset, reload the page and create a fresh demo account.
+
+The template has been reviewed against current documentation but has not been applied to a hosting account or validated by Render's API. No public deployment is claimed. See [TASKS.md](TASKS.md) for remaining verification.
+
+### Optional self-hosting with persistent storage
+
+If durable accounts and continuous simulation are needed later, use one always-on Node service with WebSocket support, HTTPS termination and persistent storage. Static-only hosts and short-lived serverless functions cannot run the simulator/hub.
 
 ```sh
 docker build -t krikbuzz-live .
@@ -222,20 +256,6 @@ docker run --env-file .env -e HOST=0.0.0.0 -p 3001:3001 -v krikbuzz-data:/app/da
 Set `ALLOWED_ORIGINS=https://your-public-host.example` to the exact frontend origin. The Dockerfile sets `HOST=0.0.0.0` and `DATABASE_PATH=/app/data/krikbuzz.sqlite`; keep these values when deploying. If a trusted reverse proxy supplies client IPs, set `TRUST_PROXY=true` only with one controlled proxy hop. Forward `/ws` upgrades and use a timeout longer than the 25-second heartbeat interval. Keep a single replica. Back up SQLite consistently using its backup tooling or a stopped service; copying only the main file during WAL writes is insufficient.
 
 The Docker recipe is provided but has not been built or deployed in this workspace. Public hosting, public-network load results and Redis scaling remain in [TASKS.md](TASKS.md).
-
-### Render deployment handoff
-
-[Deploy this project on Render](https://render.com/deploy?repo=https://github.com/rajnesh34698/krikbuzz-project). This opens Render's review flow for the checked-in `render.yaml`; enter the provider key privately and review the service/storage cost before approving. If you already deployed this repository, open the existing service instead of creating another. See [Render's quick-deploy documentation](https://render.com/docs/deploy-to-render).
-
-`render.yaml` defines one Node 22.19 service, a 1 GB persistent disk at `/var/data`, a health check, manual deployments and a private prompt for the provider key. **This uses paid compute and storage**; review the dashboard price before creating it. Render supports WebSockets and requires paid service compute for a persistent disk. See the official [Blueprint reference](https://render.com/docs/blueprint-spec), [disk guide](https://render.com/docs/disks) and [WebSocket guide](https://render.com/docs/websocket).
-
-1. Push this reviewed source, including `render.yaml`, to your GitHub repository. Keep `.env` and all runtime data out of Git.
-2. In your Render account choose **New → Blueprint**, connect the repository and review the proposed service and cost.
-3. Enter `LLM_API_KEY` privately. The app automatically allows the HTTPS URL Render supplies in `RENDER_EXTERNAL_URL`, so you do not need to guess the assigned hostname. For a custom domain, set `ALLOWED_ORIGINS` to the exact HTTPS frontend origin (comma-separated for multiple origins); this overrides the automatic value. Do not copy your local `ALLOWED_ORIGINS` into Render. See [Render's environment variables](https://render.com/docs/environment-variables).
-4. Deploy once. Keep one instance and preserve the disk; do not scale this SQLite deployment horizontally. A disk-backed redeploy may briefly disconnect clients, which will replay missed deliveries.
-5. Open `/api/health`, then test signup, predictions, chat and Q&A in the public app. Run the remote load and reconnect commands above. Verify a redeploy retains the score and test account before marking deployment complete.
-
-The template has been reviewed against current documentation but has not been applied to a hosting account or validated by Render's API. No public deployment is claimed. The release can also run on another persistent WebSocket-capable Node host.
 
 ## Offline, voice and wicket alerts
 
