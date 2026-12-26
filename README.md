@@ -225,6 +225,8 @@ The Docker recipe is provided but has not been built or deployed in this workspa
 
 ### Render deployment handoff
 
+[Deploy this project on Render](https://render.com/deploy?repo=https://github.com/rajnesh34698/krikbuzz-project). This opens Render's review flow for the checked-in `render.yaml`; enter the provider key privately and review the service/storage cost before approving. If you already deployed this repository, open the existing service instead of creating another. See [Render's quick-deploy documentation](https://render.com/docs/deploy-to-render).
+
 `render.yaml` defines one Node 22.19 service, a 1 GB persistent disk at `/var/data`, a health check, manual deployments and a private prompt for the provider key. **This uses paid compute and storage**; review the dashboard price before creating it. Render supports WebSockets and requires paid service compute for a persistent disk. See the official [Blueprint reference](https://render.com/docs/blueprint-spec), [disk guide](https://render.com/docs/disks) and [WebSocket guide](https://render.com/docs/websocket).
 
 1. Push this reviewed source, including `render.yaml`, to your GitHub repository. Keep `.env` and all runtime data out of Git.
