@@ -19,11 +19,12 @@ Your existing `.env`, accounts and database are preserved. A shared release excl
 
 ## What has passed
 
-- 47 core/contract tests, including scoring, authentication, predictions, chat, AI quota handling, lifecycle and backup checks.
+- 48 core/contract tests, including scoring, authentication, predictions, chat, AI quota handling, lifecycle, backup and Render origin checks.
 - 10 desktop/mobile browser checks, including signup, chat, predictions, offline reload and reconnect.
 - 50 simultaneous clients: 500/500 deliveries, no duplicates, maximum local latency 37 ms.
 - Reconnect command: missed deliveries replayed in order and matched persisted scores.
 - Production build. Earlier real Groq feature validation passed all six checks on 2026-12-25.
+- GitHub Actions passed on 2026-12-26 for application commit `e1aeabc`, including the core, load/reconnect and browser/build checks on Ubuntu.
 
 These are local results. Browser voice/notification permissions were tested with stubs; actual microphone recognition and operating-system alerts still need device testing.
 
