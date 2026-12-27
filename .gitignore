@@ -12,3 +12,7 @@ test-results/
 artifacts/
 backups/
 releases/
+
+# Local development handoff; excluded from the submission repository.
+/AGENTS.md
+/TASKS.md

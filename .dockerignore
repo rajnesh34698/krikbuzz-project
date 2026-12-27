@@ -10,3 +10,5 @@ artifacts
 playwright-report
 backups
 releases
+AGENTS.md
+TASKS.md

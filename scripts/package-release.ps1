@@ -8,7 +8,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $releaseDirectory = Join-Path $projectRoot 'releases'
 [IO.Directory]::CreateDirectory($releaseDirectory) | Out-Null
 $archivePath = Join-Path $releaseDirectory ('Krikbuzz-Live-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.zip')
-$fileNames = @('README.md', 'TASKS.md', 'START-HERE.md', 'AGENTS.md', 'package.json', 'package-lock.json',
+$fileNames = @('README.md', 'architecture.md', 'package.json', 'package-lock.json',
   'index.html', 'vite.config.js', 'playwright.config.js', 'Dockerfile', '.dockerignore', '.gitignore',
   '.env.example', 'render.yaml', 'Start-Krikbuzz.cmd')
 $files = @($fileNames | ForEach-Object { Get-Item -LiteralPath (Join-Path $projectRoot $_) -Force })
@@ -28,4 +28,4 @@ try {
   }
 } finally { $archive.Dispose() }
 Write-Output "Release archive: $archivePath"
-Write-Output 'Includes source, production build, tests and documentation. Excludes .env, accounts, database, backups and node_modules.'
+Write-Output 'Includes source, production build, tests and documentation. Excludes .env, accounts, databases, backups, dependencies, test reports and local working notes.'
